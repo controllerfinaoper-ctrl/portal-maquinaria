@@ -12,6 +12,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/apexcharts"></script>
   <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.10/index.global.min.js"></script>
+  <!-- Script para habilitar la generación de archivos Excel nativos .xlsx -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
 
   <script>
     const API_URL_AUTH = "https://script.google.com/macros/s/AKfycbwnzuf3tr2X44WdsR1dvTdD654SZZjCoyGX_D868d7he2yLqj7NtiRb46jCsp5qg5YlcQ/exec";
@@ -323,10 +325,11 @@
 
       <div class="sub-dock-wrap" id="subDockPedidos" style="display: none;">
         <button class="sub-dock-item active" onclick="cambiarSubModuloSLA('todos')">📋 Todos los Pedidos</button>
-        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('permanentes')">🟢 Permanentes (0)</button>
-        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('cobrables')">🔵 Cobrables (1)</button>
+        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('permanentes')">🟢 Permanentes</button>
+        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('cobrables')">🔵 Cobrables</button>
         <button class="sub-dock-item" onclick="cambiarSubModuloSLA('ecommerce')">🛒 Ecommerce</button>
-        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('especiales')">⭐ Especiales (6 y 7)</button>
+        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('especiales')">⭐ Especiales</button>
+        <button class="sub-dock-item" onclick="cambiarSubModuloSLA('despacho')">🚀 Listos para Despacho</button>
         <button class="sub-dock-item" onclick="cambiarSubModuloSLA('articulos')">📦 Análisis de Artículos</button>
       </div>
     </div>
@@ -340,11 +343,20 @@
 
   <div id="loader"><div class="spin"></div></div>
 
+  <!-- MODAL MODIFICADO CON BOTÓN DE EXCEL -->
   <div id="modal" class="modal">
     <div class="modal-card">
       <div class="modal-head">
         <h3 id="modalTitulo">Detalle Consolidado de Solicitudes</h3>
-        <button class="btn-close" onclick="cerrarModal()">&times;</button>
+        <div style="display: flex; gap: 12px; align-items: center;">
+          <button id="btnExcelModal" class="btn-refresh" style="background-color: #10b981; border: 1px solid #059669; color: #ffffff; padding: 0 14px; height: 34px; font-size: 11.5px; display: none; align-items: center; gap: 6px; border-radius: 8px; font-weight: 800; box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3); transition: all 0.2s ease;" onmouseover="this.style.backgroundColor='#059669'; this.style.transform='translateY(-1px)';" onmouseout="this.style.backgroundColor='#10b981'; this.style.transform='translateY(0)';" onclick="descargarExcelModal()">
+            <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Exportar XLSX
+          </button>
+          <button class="btn-close" onclick="cerrarModal()">&times;</button>
+        </div>
       </div>
       <div id="modalBody" class="modal-body"></div>
     </div>
@@ -559,16 +571,39 @@
             }
         }
 
-        const nombreArt = String(e.nombre_articulo || e.detalleProductos || 'Sin artículo').trim();
+        const nombreArt = String(e.nombre_articulo || e.articulo || e.detalleProductos || 'Sin artículo').trim();
+        const estadoLimpio = String(e.estado || e.estadoWMS || 'Sin Estado').trim().toUpperCase();
+        
+        const cantSolicitadaNum = Number(e.cantidad_solicitada !== undefined ? e.cantidad_solicitada : e.totalCantSolicitada) || 0;
+        const cantDespachadaNum = Number(e.cantidad_despachada || e.totalCantDespachada) || 0;
+        
+        let cantPorEnrutarNum = Number(e.cantidad_por_enrutar || e.totalCantPorEnrutar);
+        if (isNaN(cantPorEnrutarNum) || (!e.hasOwnProperty('cantidad_por_enrutar') && !e.hasOwnProperty('totalCantPorEnrutar'))) {
+            cantPorEnrutarNum = cantSolicitadaNum - cantDespachadaNum;
+        }
 
         return {
-          pedido: String(e.pedido || ''), cliente: String(e.cliente || 'Sin cliente'), ciudad: String(e.ciudad || 'Sin ciudad'), estadoWMS: String(e.estadoWMS || 'Sin Estado'),
-          clasificador1: rawClasif, submoduloSLA: submod, flagAgotado: String(e.flagAgotado || 'NO'),
-          fechaMontaje: fechaOriginal, ano: String(e.ano || 'Sin fecha'), periodo: String(e.periodo || 'Sin fecha'),
-          diasTranscurridos: diasCalc, alertaSLA: alertaCalc,
-          totalItems: Number(e.totalItems) || 1, totalCantSolicitada: Number(e.totalCantSolicitada) || 0, totalCantAlistada: Number(e.totalCantAlistada) || 0,
-          totalCantDespachada: Number(e.totalCantDespachada) || 0, totalCantEntregada: Number(e.totalCantEntregada) || 0, totalPeso: Number(e.totalPeso) || 0,
-          totalVolumen: Number(e.totalVolumen) || 0, detalleProductos: String(e.detalleProductos || 'Sin detalle'),
+          pedido: String(e.pedido || e.salida || ''),
+          cliente: String(e.cliente || e.nombre || 'Sin cliente'),
+          ciudad: String(e.ciudad || e.nombre_ciudad || e.nombre_punto_destino || 'Sin ciudad'),
+          estadoWMS: estadoLimpio,
+          clasificador1: rawClasif,
+          submoduloSLA: submod,
+          flagAgotado: String(e.flagAgotado || 'NO'),
+          fechaMontaje: fechaOriginal,
+          ano: String(e.ano || 'Sin fecha'),
+          periodo: String(e.periodo || 'Sin fecha'),
+          diasTranscurridos: diasCalc,
+          alertaSLA: alertaCalc,
+          totalItems: Number(e.totalItems) || 1,
+          totalCantSolicitada: cantSolicitadaNum,
+          cantidadPorEnrutar: cantPorEnrutarNum,
+          totalCantAlistada: Number(e.cantidad_alistada || e.totalCantAlistada) || 0,
+          totalCantDespachada: cantDespachadaNum,
+          totalCantEntregada: Number(e.cantidad_entregada || e.totalCantEntregada) || 0,
+          totalPeso: Number(e.total_peso || e.totalPeso) || 0,
+          totalVolumen: Number(e.total_volumen || e.totalVolumen) || 0,
+          detalleProductos: String(e.detalleProductos || e.descripcion || 'Sin detalle'),
           nombre_articulo: nombreArt,
           detalle_articulos_json: String(e.detalle_articulos_json || '[]')
         };
@@ -618,7 +653,7 @@
       document.getElementById('barFiltrosRecurrencia').style.display = vista === 'recurrencia' ? 'flex' : 'none';
       document.querySelectorAll('.filter-bq').forEach(el => el.style.display = vista === 'maquinaria' ? 'flex' : 'none');
       if (vista === 'maquinaria') ESTADO.moduloSel = 'general';
-      else if (vista === 'pedidos') ESTADO.moduloSel = 'alertasSLA';
+      else if (vista === 'pedidos') ESTADO.submoduloSLA = 'todos';
       else ESTADO.moduloSel = 'recurrencia';
       render();
     }
@@ -728,8 +763,15 @@
 
     function filtrarEventosSLA() {
       const subSel = String(ESTADO.submoduloSLA || 'todos').toLowerCase();
-      return ESTADO.eventosSLA.filter(e => {
-        if (subSel !== 'todos' && subSel !== 'todos los pedidos' && subSel !== 'articulos' && e.submoduloSLA !== subSel) return false;
+      
+      let filtrados = ESTADO.eventosSLA.filter(e => {
+        if (subSel === 'despacho') {
+            if (e.estadoWMS !== 'COMPLETADO') return false;
+            if (e.cantidadPorEnrutar === 0) return false;
+            if (e.cantidadPorEnrutar === e.totalCantSolicitada) return false;
+        } else if (subSel !== 'todos' && subSel !== 'todos los pedidos' && subSel !== 'articulos' && e.submoduloSLA !== subSel) {
+            return false;
+        }
 
         if (ESTADO.busqueda && ESTADO.busqueda.trim() !== '') {
           const qRaw = ESTADO.busqueda.trim().toLowerCase(), qClean = qRaw.replace(/[^a-z0-9]/g, ''), strPedRaw = String(e.pedido || '').toLowerCase(), strPedClean = strPedRaw.replace(/[^a-z0-9]/g, '');
@@ -752,6 +794,12 @@
 
         return true;
       });
+
+      if (subSel === 'despacho') {
+          filtrados.sort((a, b) => b.diasTranscurridos - a.diasTranscurridos);
+      }
+
+      return filtrados;
     }
 
     function filtrarEventosRecurrencia() {
@@ -785,7 +833,60 @@
 
     function renderTarjetasAcciones(evs) {
       const wrap = document.getElementById('accionesSummaryWrap'); if (!wrap) return;
-      if (ESTADO.vistaPrincipal === 'pedidos' || ESTADO.vistaPrincipal === 'recurrencia') { wrap.innerHTML = ''; return; }
+      
+      if (ESTADO.vistaPrincipal === 'pedidos') {
+        if (ESTADO.submoduloSLA === 'todos' || ESTADO.submoduloSLA === 'todos los pedidos') {
+            const conteos = { permanentes: 0, cobrables: 0, ecommerce: 0, especiales: 0, despacho: 0 };
+            const unicosSLA = {};
+            
+            evs.forEach(e => {
+                if (!unicosSLA[e.pedido]) {
+                    unicosSLA[e.pedido] = true;
+                    if (conteos[e.submoduloSLA] !== undefined) conteos[e.submoduloSLA]++;
+                    
+                    if (String(e.estadoWMS).toUpperCase() === 'COMPLETADO' && 
+                        e.cantidadPorEnrutar !== 0 && 
+                        e.cantidadPorEnrutar !== e.totalCantSolicitada) {
+                        conteos['despacho']++;
+                    }
+                }
+            });
+            
+            wrap.innerHTML = `
+              <div class="card-accion-kpi" style="--accent-color: #22c55e" onclick="cambiarSubModuloSLA('permanentes')">
+                  <div class="card-accion-title"><span>Permanentes</span><span>🟢</span></div>
+                  <div class="card-accion-val">${conteos.permanentes}</div>
+                  <div class="card-accion-sub">Clic para explorar pedidos</div>
+              </div>
+              <div class="card-accion-kpi" style="--accent-color: #3b82f6" onclick="cambiarSubModuloSLA('cobrables')">
+                  <div class="card-accion-title"><span>Cobrables</span><span>🔵</span></div>
+                  <div class="card-accion-val">${conteos.cobrables}</div>
+                  <div class="card-accion-sub">Clic para explorar pedidos</div>
+              </div>
+              <div class="card-accion-kpi" style="--accent-color: #f59e0b" onclick="cambiarSubModuloSLA('ecommerce')">
+                  <div class="card-accion-title"><span>Ecommerce</span><span>🛒</span></div>
+                  <div class="card-accion-val">${conteos.ecommerce}</div>
+                  <div class="card-accion-sub">Clic para explorar pedidos</div>
+              </div>
+              <div class="card-accion-kpi" style="--accent-color: #8b5cf6" onclick="cambiarSubModuloSLA('especiales')">
+                  <div class="card-accion-title"><span>Especiales</span><span>⭐</span></div>
+                  <div class="card-accion-val">${conteos.especiales}</div>
+                  <div class="card-accion-sub">Clic para explorar pedidos</div>
+              </div>
+              <div class="card-accion-kpi" style="--accent-color: #06b6d4" onclick="cambiarSubModuloSLA('despacho')">
+                  <div class="card-accion-title"><span>Listos p. Despacho</span><span>🚀</span></div>
+                  <div class="card-accion-val">${conteos.despacho}</div>
+                  <div class="card-accion-sub">Clic para explorar pedidos</div>
+              </div>
+            `;
+        } else {
+            wrap.innerHTML = '';
+        }
+        return;
+      }
+
+      if (ESTADO.vistaPrincipal === 'recurrencia') { wrap.innerHTML = ''; return; }
+      
       const conteoAcciones = {};
       evs.forEach(e => { const acc = e.accion || 'Sin especificación'; if (!conteoAcciones[acc]) conteoAcciones[acc] = { pedidos: {}, totalItems: 0 }; if (e.pedido) conteoAcciones[acc].pedidos[e.pedido] = true; conteoAcciones[acc].totalItems++; });
       const listaAcciones = Object.keys(conteoAcciones).sort((a, b) => Object.keys(conteoAcciones[b].pedidos).length - Object.keys(conteoAcciones[a].pedidos).length);
@@ -851,10 +952,10 @@
         <div class="card">
           <div class="card-top"><span class="card-title">📊 Resumen de Pedidos por Categoría</span></div>
           <div style="margin-top: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
-            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>🟢 <b>Permanentes (0):</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Permanentes']} pedidos</span></div>
-            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>🔵 <b>Cobrables (1):</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Cobrables']} pedidos</span></div>
+            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>🟢 <b>Permanentes:</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Permanentes']} pedidos</span></div>
+            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>🔵 <b>Cobrables:</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Cobrables']} pedidos</span></div>
             <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>🛒 <b>Ecommerce:</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Ecommerce']} pedidos</span></div>
-            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>⭐ <b>Especiales (6 y 7):</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Especiales']} pedidos</span></div>
+            <div style="display:flex; justify-content:space-between; padding: 8px 12px; background: #f8fafc; border-radius: 8px;"><span>⭐ <b>Especiales:</b></span><span style="font-family:'IBM Plex Mono'; font-weight:700;">${resumenPorTipificacion['Especiales']} pedidos</span></div>
           </div>
         </div>
         ${cardChartBox('Cuellos de Botella en Bodega (WMS)', 'chartEstadoWmsSLA', 'estadoWMS', '#7ab833')}
@@ -1119,6 +1220,21 @@
       const body = document.getElementById('modalBody');
       if (!eventosList.length) { body.innerHTML = '<div class="vacio">No hay registros para mostrar.</div>'; return; }
 
+      // PREPARAR DATOS PARA EXCEL
+      DATOS_EXCEL_MODAL = eventosList.map(e => ({
+        "Pedido": e.pedido,
+        "Cliente": e.cliente,
+        "Ciudad": e.ciudad,
+        "Fecha Solicitud": e.fechaSolicitud,
+        "Maquinaria / Equipo": e.maquinaria,
+        "Código Activo": e.codActivo,
+        "Acción": e.accion,
+        "Días Proceso": e.diasProceso,
+        "Observación": e.observacionDetalle
+      }));
+      NOMBRE_EXCEL_MODAL = `Detalle_Maquinaria_${titulo.replace(/[^a-z0-9]/gi, '_')}.xlsx`;
+      document.getElementById('btnExcelModal').style.display = 'inline-flex';
+
       const agrupadosPorPedido = {}; eventosList.forEach(e => { const p = e.pedido || 'Sin Pedido'; if (!agrupadosPorPedido[p]) agrupadosPorPedido[p] = { pedido: p, cliente: e.cliente, ciudad: e.ciudad, fecha: e.fechaSolicitud, items: [] }; agrupadosPorPedido[p].items.push(e); });
       const pedidosKeys = Object.keys(agrupadosPorPedido);
 
@@ -1133,6 +1249,27 @@
       document.getElementById('modalTitulo').textContent = titulo + ' (' + eventosListSLA.length + ' Pedidos Únicos)';
       const body = document.getElementById('modalBody');
       if (!eventosListSLA.length) { body.innerHTML = '<div class="vacio">No hay registros para mostrar.</div>'; return; }
+
+      // PREPARAR DATOS PARA EXCEL
+      DATOS_EXCEL_MODAL = eventosListSLA.map(e => ({
+        "Pedido": e.pedido,
+        "Cliente": e.cliente,
+        "Ciudad": e.ciudad,
+        "Fecha Montaje": e.fechaMontaje,
+        "Días Transcurridos": e.diasTranscurridos,
+        "Alerta": e.alertaSLA,
+        "Estado WMS": e.estadoWMS,
+        "Flag Agotado": e.flagAgotado,
+        "Ítems": e.totalItems,
+        "Solicitado": e.totalCantSolicitada,
+        "Alistado": e.totalCantAlistada,
+        "Despachado": e.totalCantDespachada,
+        "Entregado": e.totalCantEntregada,
+        "Volumen (m3)": e.totalVolumen,
+        "Peso (kg)": e.totalPeso
+      }));
+      NOMBRE_EXCEL_MODAL = `Detalle_Entregas_${titulo.replace(/[^a-z0-9]/gi, '_')}.xlsx`;
+      document.getElementById('btnExcelModal').style.display = 'inline-flex';
 
       body.innerHTML = '<div class="consolidado-container">' + eventosListSLA.map((e, index) => {
         let tagClase = e.alertaSLA === 'Vencido' ? 'crit' : 'ok';
@@ -1163,6 +1300,19 @@
       document.getElementById('modalTitulo').textContent = titulo + ' (' + evsRec.length + ' registros)';
       const body = document.getElementById('modalBody');
       if (!evsRec.length) { body.innerHTML = '<div class="vacio">No hay registros para mostrar.</div>'; return; }
+
+      // PREPARAR DATOS PARA EXCEL
+      DATOS_EXCEL_MODAL = evsRec.map(e => ({
+        "Placa": e.placa,
+        "Categoría": e.categoria_maquina,
+        "Cliente": e.cliente,
+        "Sucursal": e.sucursal,
+        "Mes/Año": formatearPeriodoTexto(e.mes_anio),
+        "Cantidad": e.cantidad,
+        "Observaciones": e.observaciones
+      }));
+      NOMBRE_EXCEL_MODAL = `Detalle_Recurrencia_${titulo.replace(/[^a-z0-9]/gi, '_')}.xlsx`;
+      document.getElementById('btnExcelModal').style.display = 'inline-flex';
 
       const totalCantidad = evsRec.reduce((acc, e) => acc + (e.cantidad || 0), 0);
       const equiposUnicos = new Set(evsRec.map(e => e.placa)).size;
@@ -1232,6 +1382,17 @@
         articulosArray = [];
       }
 
+      // PREPARAR DATOS PARA EL EXCEL
+      DATOS_EXCEL_MODAL = articulosArray.map(art => ({
+        "Artículo / Producto": typeof art === 'string' ? art : (art.articulo || 'Desconocido'),
+        "Cant. Solicitada": art.solicitada || 0,
+        "Cant. Alistada": art.alistada || 0,
+        "Cant. Despachada": art.despachada || 0,
+        "Cant. Entregada": art.entregada || 0
+      }));
+      NOMBRE_EXCEL_MODAL = `Articulos_Pedido_${pedido}.xlsx`;
+      document.getElementById('btnExcelModal').style.display = 'inline-flex';
+
       body.innerHTML = `
         <div class="fullscreen-chart-wrapper" style="align-items: flex-start; flex-direction: column;">
           <table class="tabla-agendador" style="width: 100%;">
@@ -1268,7 +1429,30 @@
       document.getElementById('modal').classList.add('show');
     }
 
-    function cerrarModal() { document.getElementById('modal').classList.remove('show'); const modalCard = document.querySelector('.modal-card'); if (modalCard) modalCard.classList.remove('modal-fullscreen'); }
+    // === LÓGICA DE EXCEL PARA LOS MODALES ===
+    let DATOS_EXCEL_MODAL = [];
+    let NOMBRE_EXCEL_MODAL = "Detalle.xlsx";
+
+    function descargarExcelModal() {
+      if (!DATOS_EXCEL_MODAL || DATOS_EXCEL_MODAL.length === 0) {
+        alert("No hay datos en esta vista para exportar.");
+        return;
+      }
+      // Convertir el JSON preparado a una hoja de Excel
+      const ws = XLSX.utils.json_to_sheet(DATOS_EXCEL_MODAL);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Detalle");
+      // Descargar el archivo
+      XLSX.writeFile(wb, NOMBRE_EXCEL_MODAL);
+    }
+
+    function cerrarModal() { 
+      document.getElementById('modal').classList.remove('show'); 
+      const modalCard = document.querySelector('.modal-card'); 
+      if (modalCard) modalCard.classList.remove('modal-fullscreen'); 
+      document.getElementById('btnExcelModal').style.display = 'none';
+      DATOS_EXCEL_MODAL = [];
+    }
 
     function abrirModalCalendarioAgendado() {
       document.getElementById('modalTitulo').textContent = '📅 Vista Calendario de Programación Operativa';
